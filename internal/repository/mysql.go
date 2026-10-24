@@ -17,8 +17,11 @@ func NewMySQLRepository(db *sql.DB) *MySQLRepository {
 	return &MySQLRepository{db: db}
 }
 
-// 承诺 MySQLRepository 实现了 OrderRepository 接口，如果没实现则通过不了编译
+// 承诺 MySQLRepository 实现了各接口，如果没实现则通过不了编译
 var _ order.OrderRepository = (*MySQLRepository)(nil)
+var _ order.TradeRepository = (*MySQLRepository)(nil)
+var _ order.UserRepository = (*MySQLRepository)(nil)
+var _ order.AccountRepository = (*MySQLRepository)(nil)
 var _ order.DBTransaction = (*MySQLRepository)(nil)
 
 // ExecTx 通过事务实现「成功提交、失败回滚」
