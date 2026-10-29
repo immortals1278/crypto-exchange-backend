@@ -252,7 +252,7 @@ func (s *EventSubscriber) executeSettlementTx(ctx context.Context, event *domain
 		aggregatedUpdates := aggregateAndSortAccountUpdate(allAccountUpdates)
 		for _, update := range aggregatedUpdates {
 			if update.Unlock.GreaterThan(decimal.Zero) {
-				if err := s.accountRepo.UnlockFunds(ctx, update.UserID, update.Currency, update.Amount); err != nil {
+				if err := s.accountRepo.UnlockFunds(ctx, update.UserID, update.Currency, update.Unlock); err != nil {
 					return fmt.Errorf("解锁资金失败: %w", err)
 				}
 			}
