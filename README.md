@@ -1,7 +1,7 @@
 # 数字资产撮合交易系统 · 后端
 
 > 一个用于学习的加密货币撮合交易后端，实现「订单接入 → 内存撮合 → 结算清分」的完整交易链路。
-> 重点打磨了分布式场景下的两个经典难题：**撮合引擎的高可用（Leader 选举 + Fencing Token 防脑裂）** 与 **消息的可靠投递（Outbox 模式 + at-least-once）**。
+> 重点打磨了分布式场景下的两个经典难题：**撮合引擎的高可用（租约式分布式锁 + Fencing Token 防脑裂）** 与 **消息的可靠投递（Outbox 模式 + at-least-once）**。
 
 - 项目链接：<https://github.com/immortals1278/crypto-exchange-backend>
 - 技术栈：**Go + Gin + MySQL + Redis + Kafka**
@@ -16,7 +16,7 @@
 | ------------------------- | ------ | ------------------------------ |
 | **API Gateway（网关）**       | `8100` | 统一入口：限流、幂等、CORS、反向代理           |
 | **Order Service（订单服务）**   | `8103` | 订单接入、资金锁定、订单落库、Outbox 投递、账户结算  |
-| **Matching Engine（撮合引擎）** | `8101` | 内存订单簿、价格-时间优先撮合、Leader 选举、状态快照 |
+| **Matching Engine（撮合引擎）** | `8101` | 内存订单簿、价格-时间优先撮合、租约式分布式锁、状态快照 |
 
 服务间通过 **Kafka 事件驱动**通信，解耦下单与撮合、撮合与结算，天然支持削峰与异步处理。
 
@@ -42,7 +42,7 @@ flowchart TD
     Client["Client"]
     GW["API Gateway :8100<br/>限流 / 幂等 / CORS / 反向代理"]
     Kafka["Kafka（franz-go）"]
-    ME["Matching Engine :8101（仅 Leader）<br/>内存订单簿 · 价格-时间优先<br/>Leader 选举 + Fencing Token"]
+    ME["Matching Engine :8101（仅持锁的 Leader）<br/>内存订单簿 · 价格-时间优先<br/>租约式分布式锁 + Fencing Token"]
     Redis[("Redis<br/>订单簿缓存 / 限流 / 幂等")]
 
     subgraph OS["Order Service :8103"]
@@ -75,12 +75,14 @@ flowchart TD
 
 ## 四、核心亮点
 
-### 1. 撮合引擎 Leader 选举 + Fencing Token 防脑裂
+### 1. 撮合引擎高可用：租约式分布式锁 + Fencing Token 防脑裂
 
-- 基于 **MySQL 租约锁** 实现 Leader 选举：`partition_leader_locks` 表通过 `INSERT ... ON DUPLICATE KEY UPDATE ... IF(expires_at < now)` 实现「只有租约过期才能抢占」的原子竞选。
-- 每次抢占成功，`fencing_token` **单调递增 +1**，作为该 Leader 的**防脑裂令牌**。
-- 成为 Leader 后：重置内存状态 → 从 DB 还原订单簿快照 → 启动 Kafka 消费；失去 Leader 时立即把 fencing token 清零并停止消费，**确保旧 Leader 在脑裂期间无法继续覆盖新 Leader 的快照/结算**。
-- 竞选和续租每 5s 一次、租约 15s，留出 3 个心跳周期的容错窗口，兼顾故障切换速度与误判稳定性。
+- 撮合引擎的高可用本质上是**一把基于 MySQL 的租约式分布式锁**：多个实例竞争同一把锁，**持有锁的实例即为 Leader**——「选主」只是持有锁的自然结果，无需额外的选举协议。
+- 锁带 **15s 租约**，持有者每 5s **续租（心跳）**；续租失败或实例宕机时租约自动过期，其他实例即可抢占，实现故障自动切换。
+- 抢占是原子的：`partition_leader_locks` 表通过 `INSERT ... ON DUPLICATE KEY UPDATE ... IF(expires_at < now)` 实现「只有租约过期才能抢占」的 CAS 语义。
+- 每次抢占成功，`fencing_token` **单调递增 +1**，作为该持有者的**防脑裂令牌**；旧持有者的续租与写结算均校验该令牌，**确保脑裂期间旧 Leader 无法覆盖新 Leader 的快照/结算**。
+- 成为 Leader（拿到锁）后：重置内存状态 → 从 DB 还原订单簿快照 → 启动 Kafka 消费；失去锁时立即把 fencing token 清零并停止消费。
+- 续租周期 5s、租约 15s，留出 3 个心跳周期的容错窗口，兼顾故障切换速度与误判稳定性。
 
 ### 2. 内存撮合引擎（价格-时间优先 + 自成交保护）
 
@@ -133,7 +135,7 @@ flowchart TD
 │   ├── repository/        # MySQL / Redis 数据访问层
 │   └── infrastructure/
 │       ├── db/            # database/sql 连接池、事务上下文
-│       ├── election/      # Leader 选举（租约锁 + Fencing Token）
+│       ├── election/      # 租约式分布式锁（续租心跳 + Fencing Token）
 │       ├── kafka/         # producer / consumer 封装（franz-go）
 │       ├── outbox/        # Outbox 模型 / Repository / Worker
 │       ├── redis/         # Redis 客户端
@@ -152,7 +154,7 @@ flowchart TD
 | `orders`                 | 订单（`side/status` 用 SMALLINT 枚举，`filled_quantity` 记录部分成交） |
 | `trades`                 | 成交历史（`maker_order_id` / `taker_order_id`）                     |
 | `outbox_messages`        | Outbox 事件（`status/retry_count`，联合索引加速 Pending 扫描）             |
-| `partition_leader_locks` | 选举锁（`leader_id` + 单调递增 `fencing_token` + `expires_at`）        |
+| `partition_leader_locks` | 租约锁（`leader_id` + 单调递增 `fencing_token` + `expires_at`）        |
 
 ***
 

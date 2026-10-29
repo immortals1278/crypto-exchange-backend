@@ -35,7 +35,7 @@ func (r *MySQLRepository) ExecTx(ctx context.Context, fn func(ctx context.Contex
 	defer func() {
 		if p := recover(); p != nil {
 			_ = tx.Rollback()
-			panic(p)
+			panic(p) // 重新抛出同一个 panic，让上层逻辑继续收到这个错误
 		}
 	}()
 
