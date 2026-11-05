@@ -1,0 +1,164 @@
+# MySQL 8.0：Deployment + Service + PVC，首次启动挂载 schema_mysql.sql 自动建表。
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: mysql-init-schema
+  namespace: atlas
+data:
+  schema_mysql.sql: |
+    -- MySQL 8.0+ 建表语句（本项目已从 PostgreSQL 迁移到 MySQL）
+    -- UUID 统一以 CHAR(36) 存储，Go 端 google/uuid 的 Value()/Scan() 直接以字符串读写
+
+    -- 用户表
+    CREATE TABLE IF NOT EXISTS users (
+        id            CHAR(36)     NOT NULL PRIMARY KEY,
+        email         VARCHAR(255) NOT NULL UNIQUE,
+        password_hash VARCHAR(255) NOT NULL,
+        created_at    BIGINT       NOT NULL,
+        updated_at    BIGINT       NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+    -- 账户（钱包）表
+    CREATE TABLE IF NOT EXISTS accounts (
+        id         CHAR(36)       NOT NULL PRIMARY KEY,
+        user_id    CHAR(36)       NOT NULL,
+        currency   VARCHAR(10)    NOT NULL,
+        balance    DECIMAL(38,18) NOT NULL DEFAULT 0,
+        locked     DECIMAL(38,18) NOT NULL DEFAULT 0,
+        created_at BIGINT         NOT NULL,
+        updated_at BIGINT         NOT NULL,
+        UNIQUE KEY uk_accounts_user_currency (user_id, currency),
+        KEY idx_accounts_user_id (user_id),
+        CONSTRAINT fk_accounts_user FOREIGN KEY (user_id) REFERENCES users(id),
+        CONSTRAINT chk_accounts_balance CHECK (balance >= 0),
+        CONSTRAINT chk_accounts_locked CHECK (locked >= 0)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+    -- 订单表
+    -- side:   1=BUY, 2=SELL
+    -- status: 1=NEW, 2=PARTIALLY_FILLED, 3=FILLED, 4=CANCELED, 5=REJECTED
+    CREATE TABLE IF NOT EXISTS orders (
+        id              CHAR(36)       NOT NULL PRIMARY KEY,
+        user_id         CHAR(36)       NOT NULL,
+        symbol          VARCHAR(20)    NOT NULL,
+        side            SMALLINT       NOT NULL,
+        price           DECIMAL(38,18) NOT NULL,
+        quantity        DECIMAL(38,18) NOT NULL,
+        filled_quantity DECIMAL(38,18) NOT NULL DEFAULT 0,
+        status          SMALLINT       NOT NULL,
+        created_at      BIGINT         NOT NULL,
+        updated_at      BIGINT         NOT NULL,
+        KEY idx_orders_user_id (user_id),
+        KEY idx_orders_status (status),
+        KEY idx_orders_symbol_side_price (symbol, side, price),
+        CONSTRAINT fk_orders_user FOREIGN KEY (user_id) REFERENCES users(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+    -- 成交表（成交历史）
+    CREATE TABLE IF NOT EXISTS trades (
+        id             CHAR(36)       NOT NULL PRIMARY KEY,
+        maker_order_id CHAR(36)       NOT NULL,
+        taker_order_id CHAR(36)       NOT NULL,
+        symbol         VARCHAR(20)    NOT NULL,
+        price          DECIMAL(38,18) NOT NULL,
+        quantity       DECIMAL(38,18) NOT NULL,
+        created_at     BIGINT         NOT NULL,
+        KEY idx_trades_symbol (symbol),
+        CONSTRAINT fk_trades_maker FOREIGN KEY (maker_order_id) REFERENCES orders(id),
+        CONSTRAINT fk_trades_taker FOREIGN KEY (taker_order_id) REFERENCES orders(id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+    -- Outbox 模式（消息可靠传递）
+    CREATE TABLE IF NOT EXISTS outbox_messages (
+        id             CHAR(36)     NOT NULL PRIMARY KEY,
+        aggregate_id   VARCHAR(64)  NOT NULL,
+        aggregate_type VARCHAR(32)  NOT NULL,
+        topic          VARCHAR(128) NOT NULL,
+        partition_key  VARCHAR(64)  NOT NULL,
+        payload        BLOB         NOT NULL,
+        status         SMALLINT     NOT NULL DEFAULT 0,
+        retry_count    INT          NOT NULL DEFAULT 0,
+        created_at     BIGINT       NOT NULL,
+        published_at   BIGINT       NOT NULL DEFAULT 0,
+        KEY idx_outbox_messages_status_created_at (status, created_at),
+        KEY idx_outbox_messages_aggregate_id (aggregate_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+    -- Leader 选举（撮合引擎选主）
+    CREATE TABLE IF NOT EXISTS partition_leader_locks (
+        partition     VARCHAR(128) NOT NULL PRIMARY KEY,
+        leader_id     VARCHAR(255) NOT NULL,
+        fencing_token BIGINT       NOT NULL DEFAULT 1,
+        expires_at    BIGINT       NOT NULL,
+        KEY idx_partition_leader_locks_expires_at (expires_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mysql-data
+  namespace: atlas
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mysql
+  namespace: atlas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mysql
+  template:
+    metadata:
+      labels:
+        app: mysql
+    spec:
+      containers:
+        - name: mysql
+          image: mysql:8.0
+          env:
+            - name: MYSQL_ROOT_PASSWORD
+              value: "atlas"
+            - name: MYSQL_DATABASE
+              value: "atlas"
+          ports:
+            - containerPort: 3306
+              name: mysql
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/mysql
+            - name: init-schema
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "mysqladmin ping -h 127.0.0.1 -uroot -p$MYSQL_ROOT_PASSWORD --silent"]
+            initialDelaySeconds: 15
+            periodSeconds: 5
+            timeoutSeconds: 3
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mysql-data
+        - name: init-schema
+          configMap:
+            name: mysql-init-schema
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mysql
+  namespace: atlas
+spec:
+  selector:
+    app: mysql
+  ports:
+    - port: 3306
+      targetPort: 3306

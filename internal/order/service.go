@@ -142,7 +142,7 @@ func (s *Service) PlaceOrder(ctx context.Context, order *domain.Order) (err erro
 			if marshalErr != nil {
 				return fmt.Errorf("序列化 OrderPlacedEvent 失败: %w", marshalErr)
 			}
-			outboxMsg := &outbox.Message{
+			outboxMsg = &outbox.Message{
 				AggregateID:   order.ID.String(),
 				AggregateType: "order_placed",
 				Topic:         domain.TopicOrders,
@@ -150,7 +150,7 @@ func (s *Service) PlaceOrder(ctx context.Context, order *domain.Order) (err erro
 				Payload:       payload, // 包含整个事件
 			}
 
-			if insertErr := s.outboxRepo.InsertMsg(ctx, *outboxMsg); insertErr != nil {
+			if insertErr := s.outboxRepo.InsertMsg(ctx, outboxMsg); insertErr != nil {
 				return fmt.Errorf("写入outbox失败: %w", insertErr)
 			}
 		}
@@ -329,7 +329,7 @@ func (s *Service) CancelOrder(ctx context.Context, orderID, userID uuid.UUID) (e
 				return fmt.Errorf("序列化 OrderCancelRequestedvent 失败: %w", marshalErr)
 			}
 
-			outboxMsg := &outbox.Message{
+			cancelOutboxMsg = &outbox.Message{
 				AggregateID:   order.ID.String(),
 				AggregateType: "order_canceled_request",
 				Topic:         domain.TopicOrders,
@@ -337,7 +337,7 @@ func (s *Service) CancelOrder(ctx context.Context, orderID, userID uuid.UUID) (e
 				Payload:       payload, // 包含整个事件
 			}
 
-			if insertErr := s.outboxRepo.InsertMsg(ctx, *outboxMsg); insertErr != nil {
+			if insertErr := s.outboxRepo.InsertMsg(ctx, cancelOutboxMsg); insertErr != nil {
 				return fmt.Errorf("写入outbox失败: %w", insertErr)
 			}
 		}

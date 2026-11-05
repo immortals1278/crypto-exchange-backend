@@ -41,6 +41,9 @@ func main() {
 
 	// 初始化redis
 	redisCfg := infraredis.DefaultConfig()
+	if redisAddr := os.Getenv("REDIS_URL"); redisAddr != "" {
+		redisCfg.Addr = redisAddr
+	}
 	redisClient, redisErr := infraredis.NewClient(redisCfg)
 	if redisErr != nil {
 		logger.Log.Warn("gateway redis 不可用", zap.Error(redisErr))

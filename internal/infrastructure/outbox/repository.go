@@ -115,7 +115,7 @@ func (r *Repository) MarkPublishedWorker(ctx context.Context, batch []uuid.UUID)
 	return err
 }
 
-func (r *Repository) InsertMsg(ctx context.Context, msg Message) error {
+func (r *Repository) InsertMsg(ctx context.Context, msg *Message) error {
 	msg.ID, _ = uuid.NewV7()
 	msg.CreatedAt = time.Now().UnixMilli()
 	msg.Status = StatusPending

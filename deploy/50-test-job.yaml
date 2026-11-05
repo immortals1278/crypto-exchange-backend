@@ -1,0 +1,32 @@
+# e2e-test Job：进程退出码 0 = 测试通过（PASS），非 0 = 失败（FAIL）。
+# 重跑前先删除旧 Job：kubectl -n atlas delete -f deploy/50-test-job.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: e2e-test
+  namespace: atlas
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app: e2e-test
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: wait-for-mysql
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z mysql 3306; do echo waiting for mysql; sleep 2; done"]
+        - name: wait-for-gateway
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z gateway 8100; do echo waiting for gateway; sleep 2; done"]
+      containers:
+        - name: e2e-test
+          image: atlas/e2e-test:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+            - name: GATEWAY_URL
+              value: "http://gateway:8100"

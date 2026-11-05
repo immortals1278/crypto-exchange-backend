@@ -1,0 +1,189 @@
+# 三个业务服务：gateway / order-service / matching-engine。
+# 每个服务用 initContainer 等待下游依赖就绪，避免启动即 Fatal 造成的 CrashLoopBackOff。
+
+# ---------------------------------------------------------------------------
+# API Gateway :8100
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: atlas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gateway
+  template:
+    metadata:
+      labels:
+        app: gateway
+    spec:
+      initContainers:
+        - name: wait-for-order-service
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z order-service 8103; do echo waiting for order-service; sleep 2; done"]
+      containers:
+        - name: gateway
+          image: atlas/gateway:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ORDER_SERVICE_PORT
+              value: "http://order-service:8103"
+            - name: REDIS_URL
+              value: "redis:6379"
+          ports:
+            - containerPort: 8100
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8100
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: atlas
+spec:
+  selector:
+    app: gateway
+  ports:
+    - port: 8100
+      targetPort: 8100
+
+---
+# ---------------------------------------------------------------------------
+# Order Service :8103
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: atlas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: order-service
+  template:
+    metadata:
+      labels:
+        app: order-service
+    spec:
+      initContainers:
+        - name: wait-for-mysql
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z mysql 3306; do echo waiting for mysql; sleep 2; done"]
+        - name: wait-for-kafka
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z kafka 9092; do echo waiting for kafka; sleep 2; done"]
+      containers:
+        - name: order-service
+          image: atlas/order-service:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+            - name: KAFKA_BROKERS
+              value: "kafka:9092"
+            - name: KAFKA_RESET_OFFSET
+              value: "earliest"
+            - name: ORDER_SERVICE_PORT
+              value: "8103"
+          ports:
+            - containerPort: 8103
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8103
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: atlas
+spec:
+  selector:
+    app: order-service
+  ports:
+    - port: 8103
+      targetPort: 8103
+
+---
+# ---------------------------------------------------------------------------
+# Matching Engine :8101（仅持锁的 Leader 消费撮合）
+# ---------------------------------------------------------------------------
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: matching-engine
+  namespace: atlas
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: matching-engine
+  template:
+    metadata:
+      labels:
+        app: matching-engine
+    spec:
+      initContainers:
+        - name: wait-for-mysql
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z mysql 3306; do echo waiting for mysql; sleep 2; done"]
+        - name: wait-for-kafka
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z kafka 9092; do echo waiting for kafka; sleep 2; done"]
+        - name: wait-for-redis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z redis 6379; do echo waiting for redis; sleep 2; done"]
+      containers:
+        - name: matching-engine
+          image: atlas/matching-engine:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: DATABASE_URL
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+            - name: KAFKA_BROKERS
+              value: "kafka:9092"
+            - name: KAFKA_RESET_OFFSET
+              value: "earliest"
+            - name: REDIS_URL
+              value: "redis:6379"
+            - name: INSTANCE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: MATCHING_ENGINE_PORT
+              value: "8101"
+          ports:
+            - containerPort: 8101
+              name: http
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8101
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: matching-engine
+  namespace: atlas
+spec:
+  selector:
+    app: matching-engine
+  ports:
+    - port: 8101
+      targetPort: 8101
