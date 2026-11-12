@@ -27,6 +27,8 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: DATABASE_URL
-              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowNativePasswords=true"
             - name: GATEWAY_URL
               value: "http://gateway:8100"
+            - name: REDIS_URL
+              value: "redis:6379"

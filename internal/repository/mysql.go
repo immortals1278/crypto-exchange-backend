@@ -69,7 +69,7 @@ func (r *MySQLRepository) ValidateFencingTokenTx(ctx context.Context, partition 
 	err := r.GetExecutor(ctx).QueryRowContext(ctx, `
 		SELECT fencing_token
 		FROM partition_leader_locks
-		WHERE partition = ?
+		WHERE partition_key = ?
 		FOR SHARE`,
 		partition,
 	).Scan(&currentToken)

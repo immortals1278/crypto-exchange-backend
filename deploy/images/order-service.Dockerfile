@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+
 # Order Service 镜像：多阶段构建。
 # 构建命令（在仓库根目录执行）：docker build -f deploy/images/order-service.Dockerfile -t atlas/order-service:latest .
 
@@ -7,6 +7,8 @@ FROM golang:1.26.5-alpine AS builder
 WORKDIR /src
 
 COPY go.mod go.sum ./
+ENV GOPROXY=https://goproxy.cn,direct
+ENV GOSUMDB=off
 RUN go mod download
 
 COPY . .

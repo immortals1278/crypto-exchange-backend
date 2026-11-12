@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+
 # API Gateway 镜像：多阶段构建。
 # 构建命令（在仓库根目录执行）：docker build -f deploy/images/gateway.Dockerfile -t atlas/gateway:latest .
 
@@ -8,6 +8,8 @@ WORKDIR /src
 
 # 先复制依赖清单，充分利用 Docker 层缓存
 COPY go.mod go.sum ./
+ENV GOPROXY=https://goproxy.cn,direct
+ENV GOSUMDB=off
 RUN go mod download
 
 # 复制源码并编译

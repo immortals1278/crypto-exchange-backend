@@ -1,4 +1,4 @@
-# Kafka：bitnami/kafka 单节点 KRaft 模式（无需 Zookeeper），Service kafka:9092。
+# Kafka：apache/kafka 单节点 KRaft 模式（无需 Zookeeper），Service kafka:9092。
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,38 +16,48 @@ spec:
     spec:
       containers:
         - name: kafka
-          image: bitnami/kafka:3.7
+          image: apache/kafka:3.7.1
           env:
-            - name: KAFKA_CFG_NODE_ID
+            - name: KAFKA_NODE_ID
               value: "1"
-            - name: KAFKA_CFG_PROCESS_ROLES
+            - name: KAFKA_PROCESS_ROLES
               value: "controller,broker"
-            - name: KAFKA_CFG_CONTROLLER_QUORUM_VOTERS
-              value: "1@kafka:9093"
-            - name: KAFKA_CFG_LISTENERS
+            - name: KAFKA_CONTROLLER_QUORUM_VOTERS
+              value: "1@localhost:9093"
+            - name: KAFKA_LISTENERS
               value: "PLAINTEXT://:9092,CONTROLLER://:9093"
-            - name: KAFKA_CFG_ADVERTISED_LISTENERS
+            - name: KAFKA_ADVERTISED_LISTENERS
               value: "PLAINTEXT://kafka:9092"
-            - name: KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP
+            - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
               value: "CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT"
-            - name: KAFKA_CFG_CONTROLLER_LISTENER_NAMES
+            - name: KAFKA_CONTROLLER_LISTENER_NAMES
               value: "CONTROLLER"
-            - name: KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE
+            - name: KAFKA_AUTO_CREATE_TOPICS_ENABLE
               value: "true"
+            # 单节点 KRaft 必须显式把内部 topic 副本数降到 1，否则 __consumer_offsets 永远建不出来
+            - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+              value: "1"
+            - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+              value: "1"
           ports:
             - containerPort: 9092
               name: plaintext
             - containerPort: 9093
               name: controller
           readinessProbe:
-            exec:
-              command:
-                - sh
-                - -c
-                - kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1
-            initialDelaySeconds: 30
+            tcpSocket:
+              port: 9092
+            initialDelaySeconds: 20
             periodSeconds: 10
-            timeoutSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          startupProbe:
+            tcpSocket:
+              port: 9092
+            failureThreshold: 30
+            periodSeconds: 5
 ---
 apiVersion: v1
 kind: Service

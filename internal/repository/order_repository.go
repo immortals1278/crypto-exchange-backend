@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -13,12 +14,13 @@ import (
 func (r *MySQLRepository) CreateOrder(ctx context.Context, order *domain.Order) error {
 	executor := r.GetExecutor(ctx)
 	query := `
-		INSERT INTO orders (id, user_id, symbol, side, price, quantity, filled_quantity, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+		INSERT INTO orders (id, user_id, symbol, side, price, quantity, filled_quantity, status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
 	_, err := executor.ExecContext(ctx, query,
 		order.ID, order.UserID, order.Symbol, order.Side,
-		order.Price, order.Quantity, order.FilledQuantity, order.Status)
+		order.Price, order.Quantity, order.FilledQuantity, order.Status,
+		order.CreatedAt, order.UpdatedAt)
 
 	return err
 }
@@ -34,15 +36,15 @@ func (r *MySQLRepository) BatchCreateOrders(ctx context.Context, orders []*domai
 	} // 确保 BatchCreateOrders 方法必须在事务内部调用
 
 	// MySQL 没有 COPY 协议，改为多值 INSERT
-	const columns = "(id, user_id, symbol, side, price, quantity, filled_quantity, status)"
-	const rowPlaceholders = "(?, ?, ?, ?, ?, ?, ?, ?)"
+	const columns = "(id, user_id, symbol, side, price, quantity, filled_quantity, status, created_at, updated_at)"
+	const rowPlaceholders = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
 	var sb strings.Builder
 	sb.WriteString("INSERT INTO orders ")
 	sb.WriteString(columns)
 	sb.WriteString(" VALUES ")
 
-	args := make([]any, 0, len(orders)*8)
+	args := make([]any, 0, len(orders)*10)
 	for i, order := range orders {
 		if i > 0 {
 			sb.WriteString(",")
@@ -50,7 +52,8 @@ func (r *MySQLRepository) BatchCreateOrders(ctx context.Context, orders []*domai
 		sb.WriteString(rowPlaceholders)
 		args = append(args,
 			order.ID, order.UserID, order.Symbol, order.Side,
-			order.Price, order.Quantity, order.FilledQuantity, order.Status)
+			order.Price, order.Quantity, order.FilledQuantity, order.Status,
+			order.CreatedAt, order.UpdatedAt)
 	}
 
 	_, err := tx.ExecContext(ctx, sb.String(), args...)
@@ -60,7 +63,7 @@ func (r *MySQLRepository) BatchCreateOrders(ctx context.Context, orders []*domai
 func (r *MySQLRepository) GetOrder(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
 	executor := r.GetExecutor(ctx)
 	query := `
-		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status
+		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status, created_at, updated_at
 		FROM orders WHERE id = ?`
 
 	row := executor.QueryRowContext(ctx, query, id)
@@ -71,7 +74,7 @@ func (r *MySQLRepository) GetOrder(ctx context.Context, id uuid.UUID) (*domain.O
 func (r *MySQLRepository) GetOrderForUpdate(ctx context.Context, id uuid.UUID) (*domain.Order, error) {
 	executor := r.GetExecutor(ctx)
 	query := `
-		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status
+		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status, created_at, updated_at
 		FROM orders WHERE id = ?
 		FOR UPDATE`
 	row := executor.QueryRowContext(ctx, query, id)
@@ -82,11 +85,11 @@ func (r *MySQLRepository) UpdateOrder(ctx context.Context, order *domain.Order) 
 	executor := r.GetExecutor(ctx)
 	query := `
 		UPDATE orders
-		SET filled_quantity = ?, status = ?
+		SET filled_quantity = ?, status = ?, updated_at = ?
 		WHERE id = ?`
 
 	_, err := executor.ExecContext(ctx, query,
-		order.FilledQuantity, order.Status, order.ID)
+		order.FilledQuantity, order.Status, time.Now().UnixMilli(), order.ID)
 	return err
 }
 
@@ -99,7 +102,8 @@ func scanOrder(row rowScanner) (*domain.Order, error) {
 	var o domain.Order
 	err := row.Scan(
 		&o.ID, &o.UserID, &o.Symbol, &o.Side,
-		&o.Price, &o.Quantity, &o.FilledQuantity, &o.Status)
+		&o.Price, &o.Quantity, &o.FilledQuantity, &o.Status,
+		&o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +114,7 @@ func (r *MySQLRepository) GetActiveOrders(ctx context.Context) ([]*domain.Order,
 	executor := r.GetExecutor(ctx)
 	// Status 1=NEW, 2=PARTIALLY_FILLED
 	query := `
-		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status
+		SELECT id, user_id, symbol, side, price, quantity, filled_quantity, status, created_at, updated_at
 		FROM orders
 		WHERE status IN (1, 2)
 		ORDER BY created_at ASC`

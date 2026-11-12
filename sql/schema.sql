@@ -83,7 +83,7 @@ CREATE INDEX IF NOT EXISTS idx_outbox_messages_aggregate_id
 -- Leader 选举（Kafka 分区选主）
 -- ----------------------------------------------------------
 CREATE TABLE IF NOT EXISTS partition_leader_locks (
-    partition     VARCHAR(128) NOT NULL PRIMARY KEY,  -- Partition 唯一标识
+    partition_key VARCHAR(128) NOT NULL PRIMARY KEY,  -- Partition 唯一标识
     leader_id     VARCHAR(255) NOT NULL,              -- Leader 实例 ID
     fencing_token BIGINT       NOT NULL DEFAULT 1,    -- 单调递增防脑裂令牌
     expires_at    BIGINT       NOT NULL               -- 租约到期时间

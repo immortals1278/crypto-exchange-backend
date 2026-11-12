@@ -91,7 +91,7 @@ func main() {
 		logger.Log.Fatal("获取实例ID失败", zap.Error(err))
 	}
 	electionRepo := election.NewRepository(pool)
-	elector := election.NewElector(electionRepo, "matching-engine: global", instanceID)
+	elector := election.NewElector(electionRepo, "matching-engine:global", instanceID)
 
 	// consumer 生命周期管理
 	var (

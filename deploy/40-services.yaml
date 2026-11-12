@@ -87,7 +87,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: DATABASE_URL
-              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowNativePasswords=true"
             - name: KAFKA_BROKERS
               value: "kafka:9092"
             - name: KAFKA_RESET_OFFSET
@@ -127,7 +127,7 @@ metadata:
   name: matching-engine
   namespace: atlas
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app: matching-engine
@@ -152,7 +152,7 @@ spec:
           imagePullPolicy: IfNotPresent
           env:
             - name: DATABASE_URL
-              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowPublicKeyRetrieval=true"
+              value: "root:atlas@tcp(mysql:3306)/atlas?parseTime=true&allowNativePasswords=true"
             - name: KAFKA_BROKERS
               value: "kafka:9092"
             - name: KAFKA_RESET_OFFSET

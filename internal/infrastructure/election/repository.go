@@ -35,7 +35,7 @@ func (r *Repository) AcquireLock(ctx context.Context, partition, instanceID stri
 	defer tx.Rollback() // 提交后此调用为 no-op
 
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO partition_leader_locks (partition, leader_id, fencing_token, expires_at)
+		INSERT INTO partition_leader_locks (partition_key, leader_id, fencing_token, expires_at)
 		VALUES (?, ?, 1, ?)
 		ON DUPLICATE KEY UPDATE
 			leader_id     = IF(expires_at < ?, VALUES(leader_id), leader_id),
@@ -52,7 +52,7 @@ func (r *Repository) AcquireLock(ctx context.Context, partition, instanceID stri
 	err = tx.QueryRowContext(ctx, `
 		SELECT fencing_token, leader_id
 		FROM partition_leader_locks
-		WHERE partition = ?
+		WHERE partition_key = ?
 		FOR UPDATE`, partition).Scan(&fencingToken, &leaderID)
 	if err != nil {
 		return 0, false, fmt.Errorf("读取 leader 锁失败: %w", err)
@@ -76,7 +76,7 @@ func (r *Repository) ExtendLease(ctx context.Context, partition, instanceID stri
 	cmdTag, err := r.pool.ExecContext(ctx, `
 		UPDATE partition_leader_locks
 		SET expires_at = ?
-		WHERE partition = ? AND leader_id = ? AND fencing_token = ?`,
+		WHERE partition_key = ? AND leader_id = ? AND fencing_token = ?`,
 		expiresAt.UnixMilli(), partition, instanceID, fencingToken)
 
 	if err != nil {
@@ -96,7 +96,7 @@ func (r *Repository) ReleaseLock(ctx context.Context, partition, instanceID stri
 	_, err := r.pool.ExecContext(ctx, `
 		UPDATE partition_leader_locks
 		SET expires_at = 0
-		WHERE partition = ? AND leader_id = ?`,
+		WHERE partition_key = ? AND leader_id = ?`,
 		partition, instanceID)
 	return err
 }

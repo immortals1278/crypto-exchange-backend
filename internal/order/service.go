@@ -107,9 +107,12 @@ func (s *Service) PlaceOrder(ctx context.Context, order *domain.Order) (err erro
 		return fmt.Errorf("创建订单ID失败: %w", err)
 	}
 
+	now := time.Now().UnixMilli()
 	order.ID = newID
 	order.Status = domain.StatusNew
 	order.FilledQuantity = decimal.Zero
+	order.CreatedAt = now
+	order.UpdatedAt = now
 
 	// 将place order和给outbox发消息的操作一起原子性执行
 	var outboxMsg *outbox.Message
@@ -216,9 +219,12 @@ func (s *Service) BatchPlaceOrders(ctx context.Context, orders []*domain.Order) 
 			return fmt.Errorf("创建订单ID失败: %w", err)
 		}
 
+		now := time.Now().UnixMilli()
 		order.ID = newID
 		order.Status = domain.StatusNew
 		order.FilledQuantity = decimal.Zero
+		order.CreatedAt = now
+		order.UpdatedAt = now
 
 		if s.outboxRepo != nil && s.eventBus != nil {
 			event := &domain.OrderPlacedEvent{

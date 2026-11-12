@@ -79,8 +79,8 @@ func (e *Engine) matchBuyOrder(buyOrder *Order) []*Trade {
 		}
 		trades = append(trades, trade)
 
-		bestAsk.Quantity.Sub(matchQty)
-		buyOrder.Quantity.Sub(matchQty)
+		bestAsk.Quantity = bestAsk.Quantity.Sub(matchQty)
+		buyOrder.Quantity = buyOrder.Quantity.Sub(matchQty)
 
 		// 如果卖单完全成交，从orderbook移除
 		if bestAsk.Quantity.IsZero() {
@@ -135,8 +135,8 @@ func (e *Engine) matchSellOrder(sellOrder *Order) []*Trade {
 		}
 		trades = append(trades, trade)
 
-		bestBid.Quantity.Sub(matchQty)
-		sellOrder.Quantity.Sub(matchQty)
+		bestBid.Quantity = bestBid.Quantity.Sub(matchQty)
+		sellOrder.Quantity = sellOrder.Quantity.Sub(matchQty)
 
 		// 如果挂单完全成交，从orderbook移除
 		if bestBid.Quantity.IsZero() {

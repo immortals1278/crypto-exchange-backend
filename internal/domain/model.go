@@ -33,7 +33,8 @@ type Order struct {
 	Side           OrderSide       `json:"side"` // 不用string确保类型安全
 	Status         OrderStatus     `json:"status"`
 	FilledQuantity decimal.Decimal `json:"filledQuantity"`
-	UpdatedAt      int64           `json:"updated_at"`
+	CreatedAt      int64           `json:"created_at"` // Unix 毫秒
+	UpdatedAt      int64           `json:"updated_at"` // Unix 毫秒
 }
 
 type Account struct {

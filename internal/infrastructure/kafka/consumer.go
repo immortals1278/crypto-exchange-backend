@@ -122,6 +122,7 @@ func (c *Consumer) Start(ctx context.Context, Handler HandleFunc) {
 						}
 						continue
 					}
+					break // 处理并提交成功，跳出重试循环，处理下一条消息
 				}
 			})
 		}

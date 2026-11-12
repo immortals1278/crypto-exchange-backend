@@ -423,9 +423,9 @@ func aggregateAndSortAccountUpdate(updates []AccountUpdate) []AccountUpdate {
 		if up, ok := aggMap[key]; ok {
 			up.Amount = up.Amount.Add(update.Amount)
 			up.Unlock = up.Unlock.Add(update.Unlock)
+			aggMap[key] = up // up是值类型要写回
 		} else {
-			copyUp := update
-			aggMap[key] = copyUp
+			aggMap[key] = update
 		}
 	}
 

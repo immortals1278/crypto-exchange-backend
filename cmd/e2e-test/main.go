@@ -12,6 +12,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/shopspring/decimal"
 )
 
@@ -67,6 +69,7 @@ func main() {
 func run() int {
 	dsn := getenv("DATABASE_URL", "root:atlas@tcp(localhost:3306)/atlas?parseTime=true")
 	gw := strings.TrimRight(getenv("GATEWAY_URL", "http://localhost:8100"), "/")
+	redisAddr := getenv("REDIS_URL", "localhost:6379")
 
 	db, err := openDB(dsn)
 	if err != nil {
@@ -74,6 +77,12 @@ func run() int {
 	}
 	defer db.Close()
 	log.Printf("已连接 MySQL")
+
+	// 0) 重置 Redis（清空限流 / 幂等 / 订单簿快照，避免上次运行残留影响本次）。
+	//    Redis 在本项目里只是缓存与限流，失败不致命，仅告警。
+	if err := resetRedis(redisAddr); err != nil {
+		log.Printf("WARN: 重置 Redis 失败: %v", err)
+	}
 
 	// 1) 清理 + 播种
 	if err := cleanup(db, allUsers); err != nil {
@@ -128,6 +137,18 @@ func run() int {
 		}
 		return 1
 	}
+
+	// 7) 测试通过后清理本次数据，保持环境干净；失败时保留现场便于排查。
+	//    （下一次运行的开头仍会再清理一遍，双重保险。）
+	if err := cleanup(db, allUsers); err != nil {
+		log.Printf("WARN: 测试后清理 MySQL 失败: %v", err)
+	} else {
+		log.Printf("测试数据已从 MySQL 清理")
+	}
+	if err := resetRedis(redisAddr); err != nil {
+		log.Printf("WARN: 测试后重置 Redis 失败: %v", err)
+	}
+
 	log.Printf("PASS: 全部校验通过")
 	return 0
 }
@@ -157,6 +178,22 @@ func openDB(dsn string) (*sql.DB, error) {
 	}
 	db.Close()
 	return nil, lastErr
+}
+
+// resetRedis 清空当前 DB 的所有键。本项目 Redis 只承载限流 / 幂等 / 订单簿快照，
+// 均属可重建的缓存或短期状态，FLUSHDB 不会破坏权威数据（权威在 MySQL）。
+// 失败时仅返回错误，由调用方决定是否致命。
+func resetRedis(addr string) error {
+	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	defer rdb.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if err := rdb.Ping(ctx).Err(); err != nil {
+		return err
+	}
+	return rdb.FlushDB(ctx).Err()
 }
 
 // cleanup 只删除测试自己的行，绝不动 partition_leader_locks（那是运行中引擎选主用的）。
